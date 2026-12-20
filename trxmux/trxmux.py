@@ -4,7 +4,7 @@
 Each cell is an osmo-bts-trx instance; towards it this is the TRX: it owns the
 CLOCK, TRXC and TRXD ports of the cell and answers the control commands. An
 emulator that connects to the client port is assigned a free cell for as long
-as it keeps sending hellos. The cell runs on the virtual time of its emulator:
+as it keeps sending messages. The cell runs on the virtual time of its emulator:
 clock indications follow the frames the emulator reports complete, and between
 reports the clock advances with the host clock. Like a real transceiver the
 cell reports every timeslot of every uplink frame: a timeslot the emulator did
@@ -214,12 +214,16 @@ class TrxMux:
                 return
             self.clients[client] = (cell, time.monotonic())
             cell.send_config()
-        elif entry is None:
             return
-        elif message[:1] == b"U" and len(message) == UPLINK_PDU_SIZE + 1:
-            entry[0].receive_uplink(message[1:])
+        if entry is None:
+            return
+
+        cell = entry[0]
+        self.clients[client] = (cell, time.monotonic())
+        if message[:1] == b"U" and len(message) == UPLINK_PDU_SIZE + 1:
+            cell.receive_uplink(message[1:])
         elif message[:1] == b"F" and len(message) == 5:
-            entry[0].receive_complete(struct.unpack(">I", message[1:5])[0])
+            cell.receive_complete(struct.unpack(">I", message[1:5])[0])
 
 
 def open_socket(address, port, remote_port):
