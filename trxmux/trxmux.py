@@ -4,16 +4,19 @@
 Each cell is an osmo-bts-trx instance; towards it this is the TRX: it owns the
 CLOCK, TRXC and TRXD ports of the cell and answers the control commands. An
 emulator that connects to the client port is assigned a free cell for as long
-as it keeps sending messages. The cell runs on the virtual time of its emulator:
-clock indications follow the frames the emulator reports complete, and between
-reports the clock advances with the host clock. Like a real transceiver the
-cell reports every timeslot of every uplink frame: a timeslot the emulator did
-not transmit on gets a NOPE indication, because osmo-bts and osmo-pcu derive
-their uplink timing from that continuous stream.
+as it keeps sending messages. The emulator is the clock of its cell: every
+frame number it reports is passed on as a clock indication. Only a cell without
+an emulator runs on the host clock. Like a real transceiver the cell reports
+every timeslot of every uplink frame: a timeslot the emulator did not transmit
+on gets a NOPE indication, because osmo-bts and osmo-pcu derive their uplink
+timing from that continuous stream. A cell without an emulator carries no
+bursts; it only keeps reporting an empty uplink for a while after its emulator
+left, so that osmo-bts releases the channels of the lost phone.
 
 Emulators exchange single UDP datagrams whose first byte is the message type:
 
-  H  client -> mux  register or keep alive, no payload
+  H  client -> mux  register and clock: the current frame number (u32,
+                    big-endian), no payload before the first C
   C  mux -> client  frame number (u32), downlink and uplink kHz (u32 each),
                     TSC (u8), powered (u8); all big-endian
   D  mux -> client  TRXD v1 downlink PDU as sent by the BTS
@@ -35,14 +38,13 @@ FRAME_DENOMINATOR = 13
 FRAME_NS = FRAME_NUMERATOR_NS / FRAME_DENOMINATOR
 TRX_PORTS = 3
 CLOCK_INDICATION_FRAMES = 26
-TICK_FRAMES = 4
-# The emulator transmits a frame about two frames after it reports the previous one complete.
-CLOCK_LEAD_FRAMES = 2
+UPLINK_DELAY_FRAMES = 2
 BURST_BITS = 148
 DOWNLINK_PDU_SIZE = 6 + BURST_BITS
 UPLINK_HEADER_SIZE = 11
 UPLINK_PDU_SIZE = UPLINK_HEADER_SIZE + BURST_BITS
-CLIENT_TIMEOUT_S = 5.0
+CLIENT_TIMEOUT_S = 1.0
+LOST_PHONE_UPLINK_S = 30.0
 TIMESLOTS = 8
 MTS_NOPE = 0x80
 TRXD_VERSION = 1
@@ -61,47 +63,39 @@ class Cell:
         self.uplink_khz = 0
         self.tsc = 0
         self.client = None
-        self.complete_fn = None
+        self.clocked_by_client = False
+        self.lost_phone_deadline = 0.0
         self.anchor_fn = 0
         self.anchor_ns = time.monotonic_ns()
-        self.clock_fn = None
         self.uplink_fn = None
         self.uplink_received = set()
         port = base_port + index * 2 * TRX_PORTS
         self.sockets = [open_socket(address, port + i, port + TRX_PORTS + i) for i in range(TRX_PORTS)]
         mux.loop.add_reader(self.sockets[CONTROL], self.read_control)
-        mux.loop.add_reader(self.sockets[DATA], self.read_downlink)
 
     def frame_number(self):
         elapsed = int((time.monotonic_ns() - self.anchor_ns) / FRAME_NS)
         return (self.anchor_fn + elapsed) % HYPERFRAME_FRAMES
 
     def send_clock(self):
-        self.clock_fn = self.frame_number()
-        send(self.sockets[CLOCK], f"IND CLOCK {self.clock_fn}".encode() + b"\0")
+        send(self.sockets[CLOCK], f"IND CLOCK {self.frame_number()}".encode() + b"\0")
 
     def tick(self):
         if not self.powered:
             self.uplink_fn = None
             return
-        fn = self.frame_number()
-        if self.clock_fn is None or (is_after(fn, self.clock_fn) and
-                                     frames_between(self.clock_fn, fn) >= CLOCK_INDICATION_FRAMES):
-            self.send_clock()
-        self.complete_uplink()
+        if self.clocked_by_client:
+            return
+        self.send_clock()
+        if self.client is None and time.monotonic() < self.lost_phone_deadline:
+            self.complete_uplink((self.frame_number() - UPLINK_DELAY_FRAMES) % HYPERFRAME_FRAMES)
 
-    def uplink_frontier(self):
-        if self.complete_fn is not None:
-            return self.complete_fn
-        return (self.frame_number() - CLOCK_LEAD_FRAMES) % HYPERFRAME_FRAMES
-
-    def complete_uplink(self):
-        frontier = self.uplink_frontier()
+    def complete_uplink(self, fn):
         if self.uplink_fn is None:
-            self.uplink_fn = frontier
+            self.uplink_fn = fn
             return
 
-        while is_after(frontier, self.uplink_fn):
+        while is_after(fn, self.uplink_fn):
             self.uplink_fn = (self.uplink_fn + 1) % HYPERFRAME_FRAMES
             for tn in range(TIMESLOTS):
                 if (self.uplink_fn, tn) not in self.uplink_received:
@@ -110,13 +104,18 @@ class Cell:
 
     def attach(self, client):
         self.client = client
-        self.complete_fn = None
+        self.uplink_fn = None
+        self.uplink_received = set()
+        drain(self.sockets[DATA])
+        self.mux.loop.add_reader(self.sockets[DATA], self.read_downlink)
         print(f"client {client[0]}:{client[1]} attached to cell {self.index}", flush=True)
 
     def detach(self):
         print(f"client {self.client[0]}:{self.client[1]} left cell {self.index}", flush=True)
+        self.mux.loop.remove_reader(self.sockets[DATA])
         self.client = None
-        self.complete_fn = None
+        self.clocked_by_client = False
+        self.lost_phone_deadline = time.monotonic() + LOST_PHONE_UPLINK_S
 
     def send_config(self):
         message = b"C" + struct.pack(">IIIBB", self.frame_number(), self.downlink_khz, self.uplink_khz, self.tsc,
@@ -132,13 +131,12 @@ class Cell:
         self.uplink_received.add((fn, tn))
         send(self.sockets[DATA], pdu)
 
-    def receive_complete(self, fn):
-        if self.complete_fn is not None and not is_after(fn, self.complete_fn):
-            return
-        self.complete_fn = fn
-        self.anchor_fn = (fn + CLOCK_LEAD_FRAMES) % HYPERFRAME_FRAMES
+    def receive_clock(self, fn):
+        self.clocked_by_client = True
+        self.anchor_fn = fn
         self.anchor_ns = time.monotonic_ns()
-        self.complete_uplink()
+        if self.powered:
+            self.send_clock()
 
     def read_control(self):
         message = self.sockets[CONTROL].recv(256).rstrip(b"\0").decode(errors="replace")
@@ -171,7 +169,7 @@ class Cell:
 
     def read_downlink(self):
         pdu = self.sockets[DATA].recv(DOWNLINK_PDU_SIZE + 1)
-        if self.client and len(pdu) == DOWNLINK_PDU_SIZE and pdu[0] >> 4 == TRXD_VERSION:
+        if len(pdu) == DOWNLINK_PDU_SIZE and pdu[0] >> 4 == TRXD_VERSION:
             send(self.mux.client_socket, b"D" + pdu, self.client)
 
 
@@ -181,6 +179,7 @@ class TrxMux:
         self.client_socket = open_socket(client_address, client_port, None)
         self.cells = [Cell(self, index, address, base_port) for index in range(cells)]
         self.clients = {}
+        self.rejected = set()
         self.loop.add_reader(self.client_socket, self.read_client)
         self.tick()
 
@@ -188,7 +187,7 @@ class TrxMux:
         self.expire_clients()
         for cell in self.cells:
             cell.tick()
-        self.loop.call_later(TICK_FRAMES * FRAME_NS / 1e9, self.tick)
+        self.loop.call_later(CLOCK_INDICATION_FRAMES * FRAME_NS / 1e9, self.tick)
 
     def expire_clients(self):
         now = time.monotonic()
@@ -200,8 +199,11 @@ class TrxMux:
     def attach(self, client):
         cell = next((cell for cell in self.cells if cell.client is None), None)
         if cell is None:
-            print(f"client {client[0]}:{client[1]} rejected: no free cell", flush=True)
+            if client not in self.rejected:
+                print(f"client {client[0]}:{client[1]} rejected: no free cell", flush=True)
+            self.rejected.add(client)
             return None
+        self.rejected.discard(client)
         cell.attach(client)
         return cell
 
@@ -213,6 +215,8 @@ class TrxMux:
             if cell is None:
                 return
             self.clients[client] = (cell, time.monotonic())
+            if len(message) == 5:
+                cell.receive_clock(struct.unpack(">I", message[1:5])[0])
             cell.send_config()
             return
         if entry is None:
@@ -223,7 +227,7 @@ class TrxMux:
         if message[:1] == b"U" and len(message) == UPLINK_PDU_SIZE + 1:
             cell.receive_uplink(message[1:])
         elif message[:1] == b"F" and len(message) == 5:
-            cell.receive_complete(struct.unpack(">I", message[1:5])[0])
+            cell.complete_uplink(struct.unpack(">I", message[1:5])[0])
 
 
 def open_socket(address, port, remote_port):
@@ -246,16 +250,20 @@ def send(sock, data, address=None):
         print(f"send failed: {error}", flush=True)
 
 
+def drain(sock):
+    try:
+        while True:
+            sock.recv(DOWNLINK_PDU_SIZE)
+    except OSError:
+        pass
+
+
 def nope_indication(tn, fn):
     return struct.pack(">BIBhBh", (TRXD_VERSION << 4) | tn, fn, 0, 0, MTS_NOPE, 0)
 
 
 def is_after(fn, reference):
     return 0 < (fn - reference) % HYPERFRAME_FRAMES < HYPERFRAME_FRAMES // 2
-
-
-def frames_between(fn, later):
-    return (later - fn) % HYPERFRAME_FRAMES
 
 
 async def main():
