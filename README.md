@@ -42,4 +42,24 @@ Manual settings:
 Settings are in `.env.default`.
 Put changed values in `.env` and run `docker compose up -d --force-recreate`.
 
+### Emulators on other machines
+
+By default only emulators on the same machine can connect.
+To listen on all addresses, set in `.env`:
+
+```sh
+TRXMUX_ADDRESS=0.0.0.0
+```
+
+An address of one network interface also works.
+Connections are not authenticated, so use this only in a trusted network.
+
+Then start the emulator with the address of the machine that runs the network:
+
+```sh
+pmb887x-emu --fullflash EL71.bin --gsm-trxmux 192.168.1.10:5750
+```
+
+### Operators
+
 Operator proxies and MMS centers are taken from `config/operators.csv`.
