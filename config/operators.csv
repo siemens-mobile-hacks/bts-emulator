@@ -472,6 +472,7 @@ mcc,mnc,variant,profile,kind,homepage,mmsc,proxy,apn,user,password
 250,20,,TELE2_internet,DATA,,,,internet.tele2.ru,,
 250,99,,Beeline-WAP-GPRS,WAP,http://wap.beeline.ru,,192.168.17.1:8080,wap.beeline.ru,beeline,beeline
 250,99,,Beeline MMS,MMS,,http://mms/,192.168.94.23:8080,mms.beeline.ru,beeline,beeline
+250,99,siemens-sx1,Beeline MMS,MMS,,http://192.168.17.7/servlets/mms,192.168.94.23:8080,mms.beeline.ru,beeline,beeline
 250,99,,Beeline-JAVA-GPRS,DATA,,,,internet.beeline.ru,beeline,beeline
 250,99,,Beeline_internet,DATA,,,,internet.beeline.ru,beeline,beeline
 255,1,,MTS WAP GPRS,WAP,http://wap.mts.com.ua,,192.168.10.10:8080,wap,,
