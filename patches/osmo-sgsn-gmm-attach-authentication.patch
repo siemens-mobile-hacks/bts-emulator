@@ -1,0 +1,18 @@
+gmm: authenticate every attach that asks for ciphering (3GPP TS 24.008 4.7.7.4)
+
+--- a/src/sgsn/gprs_gmm.c
++++ b/src/sgsn/gprs_gmm.c
+@@ -1409,6 +1409,13 @@
+ 
+ 	ctx->ciph_algo = gprs_ms_net_select_best_gea(ctx->ue_cipher_mask, sgsn->cfg.gea_encryption_mask);
+ 
++	/* Ciphering requested at attach needs the authentication and ciphering procedure: the MS does not keep the
++	 * ciphering algorithm in GMM-DEREGISTERED. A new tuple gives it a new GPRS CKSN (3GPP TS 24.008 4.7.7.4) */
++	if (ctx->ciph_algo != GPRS_ALGO_GEA0 && sgsn_mm_ctx_is_authenticated(ctx)) {
++		ctx->sec_ctx = OSMO_AUTH_TYPE_NONE;
++		ctx->auth_state = SGSN_AUTH_UNKNOWN;
++	}
++
+ #ifdef PTMSI_ALLOC
+ 	/* Allocate a new P-TMSI (+ P-TMSI signature) and update TLLI */
+ 	ptmsi_update(ctx);

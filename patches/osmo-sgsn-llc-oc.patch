@@ -1,0 +1,15 @@
+llc: increment the UI send OC when V(U) wraps to 0 (3GPP TS 44.064 A.2.1)
+
+--- a/src/sgsn/gprs_llc.c
++++ b/src/sgsn/gprs_llc.c
+@@ -792,8 +792,8 @@
+ 	oc = lle->oc_ui_send;
+ 	/* Increment V(U) */
+ 	lle->vu_send = (lle->vu_send + 1) % 512;
+-	/* Increment Overflow Counter, if needed */
+-	if ((lle->vu_send + 1) / 512)
++	/* Increment Overflow Counter once V(U) has wrapped (3GPP TS 44.064 A.2.1) */
++	if (lle->vu_send == 0)
+ 		lle->oc_ui_send += 512;
+ 
+ 	/* Address Field: UI is always a command, SGSN sends commands with C/R=1

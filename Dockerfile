@@ -9,12 +9,17 @@ RUN apt-get update \
 FROM osmocom AS osmo-sgsn
 
 WORKDIR /build
-COPY patches/osmo-sgsn-llc-ui-command.patch .
 RUN apt-get install --no-install-recommends -y dpkg-dev \
 	&& apt-get build-dep -y osmo-sgsn \
-	&& apt-get source osmo-sgsn \
-	&& cd osmo-sgsn-*/ \
+	&& apt-get source osmo-sgsn
+
+COPY patches/osmo-sgsn-llc-ui-command.patch patches/osmo-sgsn-llc-xid-iov-ui.patch patches/osmo-sgsn-llc-oc.patch \
+	patches/osmo-sgsn-gmm-attach-authentication.patch ./
+RUN cd osmo-sgsn-*/ \
 	&& patch -p1 < ../osmo-sgsn-llc-ui-command.patch \
+	&& patch -p1 < ../osmo-sgsn-llc-xid-iov-ui.patch \
+	&& patch -p1 < ../osmo-sgsn-llc-oc.patch \
+	&& patch -p1 < ../osmo-sgsn-gmm-attach-authentication.patch \
 	&& DEB_BUILD_OPTIONS="nocheck nodoc" dpkg-buildpackage -b -uc -us
 
 FROM osmocom

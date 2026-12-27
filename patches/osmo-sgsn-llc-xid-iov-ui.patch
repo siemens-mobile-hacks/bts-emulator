@@ -1,0 +1,24 @@
+llc: send IOV-UI with the high-order octet first (3GPP TS 44.064 6.4.1.6)
+
+--- a/src/sgsn/gprs_llc.c
++++ b/src/sgsn/gprs_llc.c
+@@ -131,15 +131,17 @@
+ 
+ 	struct gprs_llc_xid_field xid_reset;
+ 	struct gprs_llc_xid_field xid_iovui;
++	uint8_t iov_ui_be[4];
+ 
+ 	/* First XID component must be RESET */
+ 	xid_reset.type = GPRS_LLC_XID_T_RESET;
+ 	xid_reset.data = NULL;
+ 	xid_reset.data_len = 0;
+ 
+-	/* Add new IOV-UI */
++	/* Add new IOV-UI, high-order octet first (3GPP TS 44.064 Figure 11) */
++	osmo_store32be(iov_ui, iov_ui_be);
+ 	xid_iovui.type = GPRS_LLC_XID_T_IOV_UI;
+-	xid_iovui.data = (uint8_t *) & iov_ui;
++	xid_iovui.data = iov_ui_be;
+ 	xid_iovui.data_len = 4;
+ 
+ 	/* Add locally managed XID Fields */
