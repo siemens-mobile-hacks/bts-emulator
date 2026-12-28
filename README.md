@@ -22,6 +22,8 @@ By default 4 emulators can run at once, `BTS_CELLS=24` in `.env` allows 24.
 
 SMS center: `+1234`.
 
+USSD: `*#100#` answers the phone number, `*#101#` the IMSI, `*#102#` keeps the dialogue open, `*#200#` is a two-step menu, and `*#201#` is followed by a request from the network.
+
 ## Internet and MMS
 
 Operator settings from the 2000s work without changes, so the phone does not need to be reconfigured.

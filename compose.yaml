@@ -58,6 +58,9 @@ services:
   provision:
     <<: *osmocom
     command: python3 /opt/services/provision.py
+  euse:
+    <<: *osmocom
+    command: python3 /opt/services/euse.py
   mmsc:
     <<: *osmocom
     command: python3 /opt/services/mmsc.py
